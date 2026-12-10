@@ -1,0 +1,14 @@
+{
+  "name": "kayzen-assisten",
+  "version": "1.0.0",
+  "description": "Bot manajemen grup Telegram modular by Kayzen Store",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "grammy": "^1.35.0"
+  }
+}

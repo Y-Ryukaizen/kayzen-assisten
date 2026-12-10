@@ -1,0 +1,609 @@
+import { getGroupConfig, updateGroupConfig } from "../core/db.js";
+import { hasGroupPermission, invalidateAdminCache } from "../core/permissions.js";
+import { RichMessageBuilder, esc } from "../ui/RichMessageBuilder.js";
+import { formatWelcomeText } from "./welcome.js";
+
+// Simpan state input admin yang lagi edit teks/banner/fsub di PM (TTL 5 menit)
+const pendingInputs = new Map();
+const INPUT_TTL_MS = 5 * 60 * 1000;
+
+function setPendingInput(userId, chatId, action) {
+  pendingInputs.set(Number(userId), {
+    chatId: String(chatId),
+    action,
+    expiresAt: Date.now() + INPUT_TTL_MS,
+  });
+}
+
+function getPendingInput(userId) {
+  const entry = pendingInputs.get(Number(userId));
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    pendingInputs.delete(Number(userId));
+    return null;
+  }
+  return entry;
+}
+
+function clearPendingInput(userId) {
+  pendingInputs.delete(Number(userId));
+}
+
+function statusBadge(bool) {
+  return bool ? "✅ Aktif" : "❌ Nonaktif";
+}
+
+function parseButtonLines(rawText) {
+  const buttons = [];
+  const validStyles = new Set(["primary", "success", "danger"]);
+  const lines = rawText
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  for (const line of lines) {
+    const parts = line.split("|").map((p) => p.trim());
+    if (parts.length < 2) continue;
+
+    const label = parts[0];
+    const url = parts[1];
+    if (!label || !/^https?:\/\//i.test(url)) continue;
+
+    const extras = parts.slice(2).map((x) => x.toLowerCase());
+    const style = extras.find((x) => validStyles.has(x)) || null;
+    const sameRow = extras.includes("same");
+
+    buttons.push({ label, url, ...(style ? { style } : {}), ...(sameRow ? { sameRow: true } : {}) });
+  }
+
+  return buttons;
+}
+
+/* ===========================
+ * BUILDER MENU UI
+ * =========================== */
+
+function buildMainMenu(chatId) {
+  const cfg = getGroupConfig(chatId);
+  const title = cfg.title || `Grup ${chatId}`;
+  const fsubModeLabel = cfg.fsub_mode === "mute" ? "Mute on Join" : "Delete on Chat";
+
+  return new RichMessageBuilder()
+    .addHeading(`⚙️ Pengaturan: ${title}`)
+    .addTable(
+      ["Fitur", "Status"],
+      [
+        ["Welcome", statusBadge(cfg.welcome_enabled)],
+        ["Clean Welcome", statusBadge(cfg.clean_welcome)],
+        ["Clean Service", statusBadge(cfg.clean_service)],
+        ["Fsub", `${statusBadge(cfg.fsub_enabled)} (${cfg.fsub_channels.length}/3 · ${fsubModeLabel})`],
+      ]
+    )
+    .addButtonRow([
+      { label: "👋 Welcome", callbackData: `set:welcome:${chatId}`, style: "primary" },
+      { label: "📜 Rules", callbackData: `set:rules:${chatId}`, style: "primary" },
+    ])
+    .addButtonRow([
+      { label: `🔒 Fsub (${cfg.fsub_channels.length}/3)`, callbackData: `set:fsub:${chatId}`, style: "primary" },
+      { label: "🔄 Refresh Admin", callbackData: `set:refresh:${chatId}` },
+    ])
+    .addButtonRow([{ label: "❌ Tutup", callbackData: "set:close", style: "danger" }]);
+}
+
+function buildWelcomeMenu(chatId) {
+  const cfg = getGroupConfig(chatId);
+  const title = cfg.title || `Grup ${chatId}`;
+
+  const ui = new RichMessageBuilder()
+    .addHeading(`👋 Pengaturan Welcome — ${title}`)
+    .addTable(
+      ["Opsi", "Nilai"],
+      [
+        ["Status Welcome", statusBadge(cfg.welcome_enabled)],
+        ["Clean Welcome", statusBadge(cfg.clean_welcome)],
+        ["Clean Service", statusBadge(cfg.clean_service)],
+        ["Banner", cfg.welcome_media ? "✅ Terpasang" : "❌ Tidak ada"],
+        ["Tombol Custom", `${cfg.welcome_buttons.length} tombol`],
+      ]
+    )
+    .addButtonRow([
+      {
+        label: cfg.welcome_enabled ? "🔴 Matikan Welcome" : "🟢 Aktifkan Welcome",
+        callbackData: `set:w_toggle:${chatId}`,
+        style: cfg.welcome_enabled ? "danger" : "success",
+      },
+    ])
+    .addButtonRow([
+      {
+        label: `Clean Welcome: ${cfg.clean_welcome ? "ON" : "OFF"}`,
+        callbackData: `set:w_clean:${chatId}`,
+      },
+      {
+        label: `Clean Service: ${cfg.clean_service ? "ON" : "OFF"}`,
+        callbackData: `set:w_service:${chatId}`,
+      },
+    ])
+    .addButtonRow([
+      { label: "✏️ Edit Teks", callbackData: `set:w_text:${chatId}`, style: "primary" },
+      { label: "🖼 Set Banner", callbackData: `set:w_media:${chatId}`, style: "primary" },
+    ])
+    .addButtonRow([
+      { label: "🔘 Atur Tombol", callbackData: `set:w_btns:${chatId}` },
+      { label: "👁 Preview", callbackData: `set:w_preview:${chatId}`, style: "success" },
+    ]);
+
+  if (cfg.welcome_media) {
+    ui.addButtonRow([
+      { label: "🗑 Hapus Banner", callbackData: `set:w_delmedia:${chatId}`, style: "danger" },
+    ]);
+  }
+
+  ui.addButtonRow([{ label: "⬅️ Kembali", callbackData: `set:home:${chatId}` }]);
+  return ui;
+}
+
+function buildRulesMenu(chatId) {
+  const cfg = getGroupConfig(chatId);
+  const title = cfg.title || `Grup ${chatId}`;
+  const preview =
+    cfg.rules_text.length > 350 ? `${cfg.rules_text.slice(0, 350)}...` : cfg.rules_text;
+
+  return new RichMessageBuilder()
+    .addHeading(`📜 Pengaturan Rules — ${title}`)
+    .addRawHtml(`<blockquote>${preview}</blockquote>`)
+    .addButtonRow([
+      { label: "✏️ Edit Rules", callbackData: `set:r_edit:${chatId}`, style: "primary" },
+      { label: "🗑 Reset Rules", callbackData: `set:r_reset:${chatId}`, style: "danger" },
+    ])
+    .addButtonRow([{ label: "⬅️ Kembali", callbackData: `set:home:${chatId}` }]);
+}
+
+function buildFsubMenu(chatId) {
+  const cfg = getGroupConfig(chatId);
+  const title = cfg.title || `Grup ${chatId}`;
+  const modeText = cfg.fsub_mode === "mute" ? "🔇 Mute on Join" : "🗑 Delete on Chat";
+
+  const rows = [
+    ["Status Fsub", statusBadge(cfg.fsub_enabled)],
+    ["Mode", modeText],
+    ["Channel Wajib", `${cfg.fsub_channels.length} / 3`],
+  ];
+
+  const ui = new RichMessageBuilder()
+    .addHeading(`🔒 Pengaturan Fsub — ${title}`)
+    .addTable(["Opsi", "Nilai"], rows);
+
+  if (cfg.fsub_channels.length > 0) {
+    const chList = cfg.fsub_channels
+      .map((ch, i) => `${i + 1}. ${ch.title || ch.id} (${ch.url})`)
+      .join("\n");
+    ui.addQuote(chList);
+  } else {
+    ui.addQuote("Belum ada channel Fsub yang dipasang.");
+  }
+
+  ui.addButtonRow([
+    {
+      label: cfg.fsub_enabled ? "🔴 Matikan Fsub" : "🟢 Aktifkan Fsub",
+      callbackData: `set:f_toggle:${chatId}`,
+      style: cfg.fsub_enabled ? "danger" : "success",
+    },
+  ]);
+
+  ui.addButtonRow([
+    {
+      label: `🔁 Ganti Mode (${cfg.fsub_mode === "mute" ? "Mute" : "Delete"})`,
+      callbackData: `set:f_mode:${chatId}`,
+      style: "primary",
+    },
+  ]);
+
+  if (cfg.fsub_channels.length < 3) {
+    ui.addButtonRow([
+      {
+        label: `➕ Tambah Channel (${cfg.fsub_channels.length}/3)`,
+        callbackData: `set:f_add:${chatId}`,
+        style: "success",
+      },
+    ]);
+  }
+
+  cfg.fsub_channels.forEach((ch, idx) => {
+    ui.addButtonRow([
+      {
+        label: `🗑 Hapus: ${ch.title || ch.id}`,
+        callbackData: `set:f_del:${chatId}:${idx}`,
+        style: "danger",
+      },
+    ]);
+  });
+
+  ui.addButtonRow([{ label: "⬅️ Kembali", callbackData: `set:home:${chatId}` }]);
+  return ui;
+}
+
+/* ===========================
+ * ENTRY POINT DEEP LINK PM
+ * =========================== */
+
+export async function openSettingsMenu(ctx, chatId) {
+  const allowed = await hasGroupPermission(ctx.api, chatId, ctx.from.id);
+  if (!allowed) {
+    return new RichMessageBuilder()
+      .addParagraph("⛔ Akses ditolak. Hanya **Admin / Creator** grup tersebut yang bisa membuka pengaturan.")
+      .send(ctx);
+  }
+
+  // Sinkronkan judul grup terbaru ke SQLite
+  try {
+    const chat = await ctx.api.getChat(chatId);
+    if (chat?.title) {
+      updateGroupConfig(chatId, { title: chat.title });
+    }
+  } catch {
+    // Abaikan jika gagal fetch info chat
+  }
+
+  clearPendingInput(ctx.from.id);
+  await buildMainMenu(chatId).send(ctx);
+}
+
+/* ===========================
+ * REGISTER MODULE
+ * =========================== */
+
+export function registerSettingsModule(bot) {
+  // 1. Command /settings di grup
+  bot.command("settings", async (ctx) => {
+    if (ctx.chat.type === "private") {
+      return new RichMessageBuilder()
+        .addParagraph("Jalankan perintah `/settings` langsung di dalam **grup** yang ingin kamu atur.")
+        .send(ctx);
+    }
+
+    const allowed = await hasGroupPermission(ctx.api, ctx.chat.id, ctx.from.id);
+    if (!allowed) {
+      return new RichMessageBuilder()
+        .addParagraph("⛔ Hanya **Admin Grup** yang bisa membuka pengaturan.")
+        .send(ctx);
+    }
+
+    updateGroupConfig(ctx.chat.id, { title: ctx.chat.title || "" });
+    const deepLink = `https://t.me/${ctx.me.username}?start=set_${ctx.chat.id}`;
+
+    await new RichMessageBuilder()
+      .addHeading(`⚙️ Pengaturan ${ctx.chat.title || "Grup"}`)
+      .addParagraph("Klik tombol di bawah untuk mengatur Welcome, Rules, dan Fsub secara privat lewat PM bot.")
+      .addButtonRow([{ label: "⚙️ Buka Pengaturan di PM", url: deepLink, style: "primary" }])
+      .send(ctx);
+  });
+
+  // 2. Command /cancel di PM buat batalin input
+  bot.command("cancel", async (ctx) => {
+    if (ctx.chat.type !== "private") return;
+    const pending = getPendingInput(ctx.from.id);
+    if (!pending) return;
+
+    clearPendingInput(ctx.from.id);
+    await buildMainMenu(pending.chatId).send(ctx);
+  });
+
+  // 3. Callback Query Navigasi & Toggle
+  bot.callbackQuery(/^set:/, async (ctx) => {
+    const parts = ctx.callbackQuery.data.split(":");
+    const action = parts[1];
+    const chatId = parts[2];
+    const extra = parts[3];
+
+    if (action === "close") {
+      clearPendingInput(ctx.from.id);
+      await ctx.answerCallbackQuery();
+      await ctx.deleteMessage().catch(() => {});
+      return;
+    }
+
+    if (!chatId) {
+      return ctx.answerCallbackQuery({ text: "Data grup tidak valid.", show_alert: true });
+    }
+
+    // Cek permission (khusus Fsub butuh izin restrict members / creator)
+    const isFsubAction = action.startsWith("f_");
+    const allowed = await hasGroupPermission(
+      ctx.api,
+      chatId,
+      ctx.from.id,
+      isFsubAction ? "can_restrict_members" : null
+    );
+
+    if (!allowed) {
+      return ctx.answerCallbackQuery({
+        text: isFsubAction
+          ? "⛔ Butuh izin Restrict Members / Creator grup untuk atur Fsub."
+          : "⛔ Kamu bukan Admin di grup ini.",
+        show_alert: true,
+      });
+    }
+
+    const cfg = getGroupConfig(chatId);
+
+    switch (action) {
+      case "home":
+        clearPendingInput(ctx.from.id);
+        await ctx.answerCallbackQuery();
+        return buildMainMenu(chatId).edit(ctx);
+
+      case "refresh":
+        invalidateAdminCache(chatId);
+        await ctx.answerCallbackQuery({ text: "✅ Cache admin grup berhasil diperbarui!" });
+        return buildMainMenu(chatId).edit(ctx);
+
+      /* --- WELCOME --- */
+      case "welcome":
+        clearPendingInput(ctx.from.id);
+        await ctx.answerCallbackQuery();
+        return buildWelcomeMenu(chatId).edit(ctx);
+
+      case "w_toggle":
+        updateGroupConfig(chatId, { welcome_enabled: !cfg.welcome_enabled });
+        await ctx.answerCallbackQuery({ text: "Status Welcome diperbarui!" });
+        return buildWelcomeMenu(chatId).edit(ctx);
+
+      case "w_clean":
+        updateGroupConfig(chatId, { clean_welcome: !cfg.clean_welcome });
+        await ctx.answerCallbackQuery({ text: "Clean Welcome diperbarui!" });
+        return buildWelcomeMenu(chatId).edit(ctx);
+
+      case "w_service":
+        updateGroupConfig(chatId, { clean_service: !cfg.clean_service });
+        await ctx.answerCallbackQuery({ text: "Clean Service diperbarui!" });
+        return buildWelcomeMenu(chatId).edit(ctx);
+
+      case "w_delmedia":
+        updateGroupConfig(chatId, { welcome_media: "" });
+        await ctx.answerCallbackQuery({ text: "Banner Welcome dihapus!" });
+        return buildWelcomeMenu(chatId).edit(ctx);
+
+      case "w_preview": {
+        await ctx.answerCallbackQuery({ text: "Mengirim preview..." });
+        const text = formatWelcomeText(cfg.welcome_text, ctx.from, cfg.title || "Nama Grup", chatId);
+        const ui = new RichMessageBuilder()
+          .addRawHtml(text)
+          .addCustomButtons(cfg.welcome_buttons);
+        if (cfg.welcome_media) ui.setBanner(cfg.welcome_media, "photo");
+        return ui.send(ctx);
+      }
+
+      case "w_text":
+        setPendingInput(ctx.from.id, chatId, "welcome_text");
+        await ctx.answerCallbackQuery();
+        return new RichMessageBuilder()
+          .addHeading("✏️ Edit Teks Welcome")
+          .addParagraph("Kirim teks Welcome baru di chat ini. Mendukung format HTML (`<b>`, `<i>`, `<code>`, `<blockquote>`).")
+          .addQuote([
+            "Variabel otomatis:",
+            "• {mention} — Tag member baru",
+            "• {first} — Nama depan member",
+            "• {username} — Username member",
+            "• {chatname} — Nama grup",
+            "• {id} / {chatid} — User ID & Group ID",
+          ])
+          .addButtonRow([{ label: "❌ Batal", callbackData: `set:welcome:${chatId}`, style: "danger" }])
+          .edit(ctx);
+
+      case "w_media":
+        setPendingInput(ctx.from.id, chatId, "welcome_media");
+        await ctx.answerCallbackQuery();
+        return new RichMessageBuilder()
+          .addHeading("🖼 Set Banner Welcome")
+          .addParagraph("Kirim **link gambar** (disarankan dari Catbox `https://files.catbox.moe/...`) atau kirim **foto** langsung di chat ini.")
+          .addButtonRow([{ label: "❌ Batal", callbackData: `set:welcome:${chatId}`, style: "danger" }])
+          .edit(ctx);
+
+      case "w_btns":
+        setPendingInput(ctx.from.id, chatId, "welcome_buttons");
+        await ctx.answerCallbackQuery();
+        return new RichMessageBuilder()
+          .addHeading("🔘 Atur Tombol Welcome")
+          .addParagraph("Kirim daftar tombol dengan format 1 baris per tombol:\n`Label | https://link.com | warna | same`")
+          .addQuote([
+            "Contoh:",
+            "🤖 Buka Bot | https://t.me/kaizencpanel_bot | primary",
+            "📢 Channel | https://t.me/infokayzen | success | same",
+            "👤 Admin | https://t.me/MarketKayzen",
+            "",
+            "Warna: primary (biru), success (hijau), danger (merah).",
+            "Tambahkan `same` agar sejajar dengan tombol sebelumnya.",
+            "Kirim `hapus` untuk menghapus semua tombol.",
+          ])
+          .addButtonRow([{ label: "❌ Batal", callbackData: `set:welcome:${chatId}`, style: "danger" }])
+          .edit(ctx);
+
+      /* --- RULES --- */
+      case "rules":
+        clearPendingInput(ctx.from.id);
+        await ctx.answerCallbackQuery();
+        return buildRulesMenu(chatId).edit(ctx);
+
+      case "r_edit":
+        setPendingInput(ctx.from.id, chatId, "rules_text");
+        await ctx.answerCallbackQuery();
+        return new RichMessageBuilder()
+          .addHeading("✏️ Edit Aturan Grup (Rules)")
+          .addParagraph("Kirim teks aturan grup yang baru di chat ini (mendukung HTML seperti `<b>`, `<i>`, `<code>`).")
+          .addButtonRow([{ label: "❌ Batal", callbackData: `set:rules:${chatId}`, style: "danger" }])
+          .edit(ctx);
+
+      case "r_reset":
+        updateGroupConfig(chatId, { rules_text: "Belum ada aturan grup yang ditetapkan." });
+        await ctx.answerCallbackQuery({ text: "Rules berhasil di-reset!" });
+        return buildRulesMenu(chatId).edit(ctx);
+
+      /* --- FSUB --- */
+      case "fsub":
+        clearPendingInput(ctx.from.id);
+        await ctx.answerCallbackQuery();
+        return buildFsubMenu(chatId).edit(ctx);
+
+      case "f_toggle":
+        updateGroupConfig(chatId, { fsub_enabled: !cfg.fsub_enabled });
+        await ctx.answerCallbackQuery({ text: "Status Fsub diperbarui!" });
+        return buildFsubMenu(chatId).edit(ctx);
+
+      case "f_mode": {
+        const nextMode = cfg.fsub_mode === "mute" ? "delete" : "mute";
+        updateGroupConfig(chatId, { fsub_mode: nextMode });
+        await ctx.answerCallbackQuery({
+          text: `Mode Fsub diubah ke: ${nextMode === "mute" ? "Mute on Join" : "Delete on Chat"}`,
+        });
+        return buildFsubMenu(chatId).edit(ctx);
+      }
+
+      case "f_add":
+        if (cfg.fsub_channels.length >= 3) {
+          return ctx.answerCallbackQuery({ text: "Maksimal 3 channel Fsub per grup!", show_alert: true });
+        }
+        setPendingInput(ctx.from.id, chatId, "fsub_add");
+        await ctx.answerCallbackQuery();
+        return new RichMessageBuilder()
+          .addHeading("➕ Tambah Channel Fsub")
+          .addParagraph("Kirim `@username` channel (contoh: `@infokayzen`) atau **Channel ID** (`-100xxx`).")
+          .addQuote("Pastikan bot ini sudah dijadikan Admin di channel tersebut agar bisa mengecek status member.")
+          .addButtonRow([{ label: "❌ Batal", callbackData: `set:fsub:${chatId}`, style: "danger" }])
+          .edit(ctx);
+
+      case "f_del": {
+        const idx = Number(extra);
+        const updated = cfg.fsub_channels.filter((_, i) => i !== idx);
+        updateGroupConfig(chatId, { fsub_channels: updated });
+        await ctx.answerCallbackQuery({ text: "Channel Fsub dihapus!" });
+        return buildFsubMenu(chatId).edit(ctx);
+      }
+
+      default:
+        await ctx.answerCallbackQuery();
+    }
+  });
+
+  // 4. Tangkap Input Teks / Foto di PM saat admin sedang edit setting
+  bot.on("message", async (ctx, next) => {
+    if (ctx.chat.type !== "private" || !ctx.from) return next();
+
+    const pending = getPendingInput(ctx.from.id);
+    if (!pending) return next();
+
+    // Lewati jika user kirim command baru (misal /start atau /cancel)
+    if (ctx.message.text?.startsWith("/")) return next();
+
+    const { chatId, action } = pending;
+    const text = ctx.message.text?.trim() || "";
+
+    if (action === "welcome_text") {
+      if (!text) return ctx.reply("Kirim berupa teks ya.");
+      updateGroupConfig(chatId, { welcome_text: text });
+      clearPendingInput(ctx.from.id);
+      await ctx.reply("✅ Teks Welcome berhasil disimpan!");
+      return buildWelcomeMenu(chatId).send(ctx);
+    }
+
+    if (action === "welcome_media") {
+      let media = "";
+      if (ctx.message.photo?.length) {
+        media = ctx.message.photo[ctx.message.photo.length - 1].file_id;
+      } else if (/^https?:\/\/.+/i.test(text)) {
+        media = text;
+      } else {
+        return ctx.reply("Kirim link gambar (`https://...`) atau kirim foto langsung ya.");
+      }
+
+      updateGroupConfig(chatId, { welcome_media: media });
+      clearPendingInput(ctx.from.id);
+      await ctx.reply("✅ Banner Welcome berhasil dipasang!");
+      return buildWelcomeMenu(chatId).send(ctx);
+    }
+
+    if (action === "welcome_buttons") {
+      if (text.toLowerCase() === "hapus") {
+        updateGroupConfig(chatId, { welcome_buttons: [] });
+        clearPendingInput(ctx.from.id);
+        await ctx.reply("✅ Semua tombol Welcome berhasil dihapus!");
+        return buildWelcomeMenu(chatId).send(ctx);
+      }
+
+      const parsed = parseButtonLines(text);
+      if (parsed.length === 0) {
+        return ctx.reply(
+          "⚠️ Format tombol tidak valid. Gunakan format:\n`Icon | https://link.com | primary`",
+          { parse_mode: "Markdown" }
+        );
+      }
+
+      updateGroupConfig(chatId, { welcome_buttons: parsed });
+      clearPendingInput(ctx.from.id);
+      await ctx.reply(`✅ ${parsed.length} tombol Welcome berhasil disimpan!`);
+      return buildWelcomeMenu(chatId).send(ctx);
+    }
+
+    if (action === "rules_text") {
+      if (!text) return ctx.reply("Kirim berupa teks ya.");
+      updateGroupConfig(chatId, { rules_text: text });
+      clearPendingInput(ctx.from.id);
+      await ctx.reply("✅ Aturan grup berhasil diperbarui!");
+      return buildRulesMenu(chatId).send(ctx);
+    }
+
+    if (action === "fsub_add") {
+      const channelInput = text.replace(/^https?:\/\/t\.me\//i, "@");
+      if (!channelInput) return ctx.reply("Kirim `@username` channel atau ID `-100xxx`.");
+
+      try {
+        const chatInfo = await ctx.api.getChat(channelInput);
+        const botMember = await ctx.api.getChatMember(chatInfo.id, ctx.me.id);
+
+        if (!["administrator", "creator"].includes(botMember.status)) {
+          return ctx.reply(
+            `⚠️ Bot belum menjadi **Admin** di ${esc(chatInfo.title || channelInput)}. Jadikan admin dulu lalu kirim ulang ya!`,
+            { parse_mode: "HTML" }
+          );
+        }
+
+        const cfg = getGroupConfig(chatId);
+        const alreadyExists = cfg.fsub_channels.some((c) => String(c.id) === String(chatInfo.id));
+        if (alreadyExists) {
+          clearPendingInput(ctx.from.id);
+          await ctx.reply("ℹ️ Channel tersebut sudah terdaftar di daftar Fsub.");
+          return buildFsubMenu(chatId).send(ctx);
+        }
+
+        const url = chatInfo.username
+          ? `https://t.me/${chatInfo.username}`
+          : chatInfo.invite_link || "";
+
+        if (!url) {
+          return ctx.reply(
+            "⚠️ Channel private ini tidak punya invite link aktif. Buat invite link dulu atau gunakan channel public (`@username`)."
+          );
+        }
+
+        const updatedChannels = [
+          ...cfg.fsub_channels,
+          { id: String(chatInfo.id), title: chatInfo.title || channelInput, url },
+        ].slice(0, 3);
+
+        updateGroupConfig(chatId, { fsub_channels: updatedChannels });
+        clearPendingInput(ctx.from.id);
+        await ctx.reply(`✅ Channel <b>${esc(chatInfo.title || channelInput)}</b> ditambahkan ke Fsub!`, {
+          parse_mode: "HTML",
+        });
+        return buildFsubMenu(chatId).send(ctx);
+      } catch (err) {
+        console.error("[FSUB ADD]", err.message);
+        return ctx.reply(
+          "⚠️ Gagal mengakses channel tersebut. Pastikan username/ID benar dan bot sudah dijadikan **Admin** di channel itu.",
+          { parse_mode: "Markdown" }
+        );
+      }
+    }
+
+    return next();
+  });
+}
