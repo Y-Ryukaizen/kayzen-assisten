@@ -201,7 +201,7 @@ export async function notifyOwnerCritical(api, source, rawErr, meta = {}) {
       : `1x (cooldown ${Math.round(env.DEV_ALERT_COOLDOWN_SEC / 60)} menit)`;
 
   const lines = [
-    `🚨 <b>Kayzen Assisten — Critical Error</b>`,
+    `🚨 <b>Kayzen Guard — Critical Error</b>`,
     ``,
     `• <b>Sumber:</b> <code>${esc(source)}</code>`,
   ];

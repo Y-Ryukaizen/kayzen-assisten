@@ -44,7 +44,7 @@ function buildBackupCaption({ trigger, stats, sizeBytes, filename }) {
   const modeLabel = trigger === "manual" ? "Manual (/kzbackup)" : "Terjadwal Harian";
 
   return [
-    `🗄 <b>Kayzen Assisten — Database Backup</b>`,
+    `🗄 <b>Kayzen Guard — Database Backup</b>`,
     ``,
     `• <b>Mode:</b> <code>${esc(modeLabel)}</code>`,
     `• <b>Waktu:</b> <code>${esc(formatWibDateTime())}</code>`,

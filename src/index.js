@@ -35,7 +35,7 @@ async function sendStartHome(ctx) {
   const ui = new RichMessageBuilder()
     .addHeading(`Halo, ${ctx.from.first_name}! ✨`)
     .addParagraph(
-      "Saya Kayzen Assisten — bot manajemen grup modern untuk atur Welcome, Rules, dan Force Subscribe (Fsub) hingga 3 channel."
+      "Saya Kayzen Guard — bot manajemen & moderasi grup modern untuk atur Welcome, Rules, Force Subscribe (Fsub), dan keamanan grup."
     )
     .addQuote("Klik tombol di bawah untuk memasukkan saya ke grup kamu, lalu ketik `/kz` di dalam grup.")
     .addButtonRow([{ label: "➕ Tambahkan ke Grup", url: addGroupUrl, style: "primary" }]);
@@ -64,10 +64,10 @@ async function checkGlobalFsub(ctx, payload = "") {
   const ui = new RichMessageBuilder()
     .addHeading("🔒 Akses Terkunci")
     .addRawHtml(
-      `<blockquote>👋 Halo ${mention}! Terima kasih sudah menggunakan <b>Kayzen Assisten</b> 😊</blockquote>`
+      `<blockquote>👋 Halo ${mention}! Terima kasih sudah menggunakan <b>Kayzen Guard</b> 😊</blockquote>`
     )
     .addParagraph(
-      "Biar kamu enggak ketinggalan info update fitur & pengumuman penting dari Kayzen Assisten, yuk gabung ke channel kami dulu di bawah ini. Kalau udah, tinggal klik tombol konfirmasi ya!"
+      "Biar kamu enggak ketinggalan info update fitur & pengumuman penting dari Kayzen Guard, yuk gabung ke channel kami dulu di bawah ini. Kalau udah, tinggal klik tombol konfirmasi ya!"
     );
 
   missing.forEach((target) => {

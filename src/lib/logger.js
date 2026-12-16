@@ -148,7 +148,7 @@ export const logger = {
 
   banner({ botUsername, nodeVersion, globalFsubCount = 0, devAlert = true, logLevel = "info" }) {
     const divider = paint("dim", "─".repeat(54));
-    const title = `${paint(["bold", "white"], "Kayzen Assisten")}  ${paint("cyan", `@${botUsername}`)}`;
+    const title = `${paint(["bold", "white"], "Kayzen Guard")}  ${paint("cyan", `@${botUsername}`)}`;
     const runtime = paint(
       "dim",
       `Node ${nodeVersion} · SQLite WAL · Guard 24/7 Active`

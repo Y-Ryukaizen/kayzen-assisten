@@ -1,6 +1,6 @@
-# 🤖 Kayzen Assisten
+# 🤖 Kayzen Guard
 
-Bot manajemen grup Telegram modern berbasis **Node.js 24+ (ESM)**, **grammY**, dan **SQLite (`node:sqlite`)** tanpa dependency database eksternal. Dirancang ringan untuk jalan 24/7 di Pterodactyl, bebas iklan, anti-bentrok dengan bot lain di grup, serta dilengkapi UI tombol berwarna khas Telegram melalui `RichMessageBuilder`.
+Bot manajemen & moderasi grup Telegram modern berbasis **Node.js 24+ (ESM)**, **grammY**, dan **SQLite (`node:sqlite`)** tanpa dependency database eksternal. Dirancang ringan untuk jalan 24/7 di Pterodactyl, bebas iklan, anti-bentrok dengan bot lain di grup, serta dilengkapi UI tombol berwarna khas Telegram melalui `RichMessageBuilder`.
 
 ---
 
@@ -96,7 +96,7 @@ Bot manajemen grup Telegram modern berbasis **Node.js 24+ (ESM)**, **grammY**, d
 ## 📁 Struktur Direktori
 
 ```text
-kayzen-assisten/
+kayzen-guard/
 ├── data/                         # Penyimpanan database SQLite (di-ignore Git)
 ├── src/
 │   ├── config/

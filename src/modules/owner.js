@@ -90,7 +90,7 @@ function buildOwnerDashboard() {
   const uptime = formatUptime(process.uptime());
 
   return new RichMessageBuilder()
-    .addHeading("👑 Kayzen Assisten — Owner Dashboard")
+    .addHeading("👑 Kayzen Guard — Owner Dashboard")
     .addTable(
       ["Metrik", "Detail"],
       [
