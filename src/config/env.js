@@ -44,6 +44,17 @@ function parsePositiveInt(value, fallback, min = 10) {
   return Math.floor(num);
 }
 
+function parseIntRange(value, fallback, min, max) {
+  if (value === undefined || value === null || String(value).trim() === "") {
+    return fallback;
+  }
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  const floored = Math.floor(num);
+  if (floored < min || floored > max) return fallback;
+  return floored;
+}
+
 const GLOBAL_FSUB = [];
 
 const fsubChannel = process.env.GLOBAL_FSUB_CHANNEL?.trim();
@@ -57,6 +68,9 @@ if (fsubChannel) {
 const COMMUNITY_GROUP_URL = process.env.COMMUNITY_GROUP_URL?.trim() || "";
 const DEV_ALERT = parseBool(process.env.DEV_ALERT, true);
 const DEV_ALERT_COOLDOWN_SEC = parsePositiveInt(process.env.DEV_ALERT_COOLDOWN_SEC, 300, 10);
+const DB_AUTO_BACKUP = parseBool(process.env.DB_AUTO_BACKUP, true);
+const DB_BACKUP_HOUR_WIB = parseIntRange(process.env.DB_BACKUP_HOUR_WIB, 3, 0, 23);
+const DB_BACKUP_CHAT_ID = process.env.DB_BACKUP_CHAT_ID?.trim() || String(OWNER_ID);
 
 export const env = {
   BOT_TOKEN,
@@ -66,4 +80,7 @@ export const env = {
   LOG_LEVEL,
   DEV_ALERT,
   DEV_ALERT_COOLDOWN_SEC,
+  DB_AUTO_BACKUP,
+  DB_BACKUP_HOUR_WIB,
+  DB_BACKUP_CHAT_ID,
 };

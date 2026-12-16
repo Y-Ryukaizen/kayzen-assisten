@@ -1,5 +1,6 @@
 import { Bot } from "grammy";
 import { env } from "./config/env.js";
+import { registerBackupCommand, startDbBackupScheduler } from "./core/backup.js";
 import { isBlacklisted } from "./core/db.js";
 import { installRuntimeGuards, startBotWithGuard } from "./core/guard.js";
 import { isGlobalOwner } from "./core/permissions.js";
@@ -215,6 +216,7 @@ bot.command(["id", "kzid"], async (ctx) => {
 });
 
 // 4. Daftarkan Modul
+registerBackupCommand(bot);
 registerSettingsModule(bot);
 registerFsubModule(bot);
 registerRulesModule(bot);
@@ -232,6 +234,7 @@ await startBotWithGuard(bot, (botInfo, { isReconnect }) => {
     });
     logger.ok("BOT", `Polling aktif — @${botInfo.username} Aktif`);
     void syncBotCommands(bot);
+    startDbBackupScheduler(bot);
   } else {
     logger.ok("POLLING", `Reconnect berhasil — @${botInfo.username} kembali online`);
   }
