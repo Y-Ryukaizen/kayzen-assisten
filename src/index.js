@@ -7,6 +7,8 @@ import { isGlobalOwner } from "./core/permissions.js";
 import { logger } from "./lib/logger.js";
 import { RichMessageBuilder, esc } from "./ui/RichMessageBuilder.js";
 import { getMissingFsubChannels, registerFsubModule } from "./modules/fsub.js";
+import { registerModerationModule } from "./modules/moderation.js";
+import { registerOwnerModule } from "./modules/owner.js";
 import { registerRulesModule } from "./modules/rules.js";
 import { openSettingsMenu, registerSettingsModule } from "./modules/settings.js";
 import { registerWelcomeModule } from "./modules/welcome.js";
@@ -17,7 +19,9 @@ const bot = new Bot(env.BOT_TOKEN);
 installRuntimeGuards(bot);
 
 // 1. Middleware Global: Blokir user atau grup yang masuk blacklist
+// (Kecualikan my_chat_member agar bot bisa otomatis leave saat dimasukkan ke grup blacklist)
 bot.use(async (ctx, next) => {
+  if (ctx.myChatMember) return next();
   if (ctx.from && isBlacklisted(ctx.from.id)) return;
   if (ctx.chat && isBlacklisted(ctx.chat.id)) return;
   await next();
@@ -113,6 +117,7 @@ async function syncBotCommands(botInstance) {
     await botInstance.api.setMyCommands(
       [
         { command: "rules", description: "Lihat aturan grup" },
+        { command: "warns", description: "Cek status peringatan (warn)" },
         { command: "id", description: "Cek User ID & Chat ID grup" },
       ],
       { scope: { type: "all_group_chats" } }
@@ -121,13 +126,35 @@ async function syncBotCommands(botInstance) {
     await botInstance.api.setMyCommands(
       [
         { command: "kz", description: "Pengaturan grup di PM (Khusus Creator)" },
+        { command: "ban", description: "Ban member dari grup" },
+        { command: "mute", description: "Mute member (opsional: 10m/2h/1d)" },
+        { command: "warn", description: "Beri peringatan ke member" },
+        { command: "purge", description: "Hapus massal pesan (reply batas atas)" },
         { command: "rules", description: "Lihat aturan grup" },
         { command: "id", description: "Cek User ID & Chat ID grup" },
       ],
       { scope: { type: "all_chat_administrators" } }
     );
 
-    logger.ok("BOT", "Menu command Telegram disinkronkan per scope (PM / Grup / Admin)");
+    // Menu khusus di PM Global Owner (terisolasi agar tidak gagal jika Owner belum pernah /start)
+    if (env.OWNER_ID) {
+      await botInstance.api
+        .setMyCommands(
+          [
+            { command: "start", description: "Mulai & buka menu utama bot" },
+            { command: "kzadmin", description: "Buka Dashboard Global Owner" },
+            { command: "kzbackup", description: "Maintenance & backup database .db" },
+            { command: "kzbl", description: "Tambah ID ke Global Blacklist" },
+            { command: "kzunbl", description: "Hapus ID dari Global Blacklist" },
+            { command: "id", description: "Cek User ID kamu" },
+            { command: "cancel", description: "Batalkan input yang sedang berjalan" },
+          ],
+          { scope: { type: "chat", chat_id: env.OWNER_ID } }
+        )
+        .catch(() => {});
+    }
+
+    logger.ok("BOT", "Menu command Telegram disinkronkan per scope (PM / Grup / Admin / Owner)");
   } catch (err) {
     logger.warn("BOT", "Gagal menyinkronkan menu command Telegram", err);
   }
@@ -217,8 +244,10 @@ bot.command(["id", "kzid"], async (ctx) => {
 
 // 4. Daftarkan Modul
 registerBackupCommand(bot);
+registerOwnerModule(bot);
 registerSettingsModule(bot);
 registerFsubModule(bot);
+registerModerationModule(bot);
 registerRulesModule(bot);
 registerWelcomeModule(bot);
 

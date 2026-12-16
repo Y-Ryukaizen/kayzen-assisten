@@ -9,12 +9,12 @@ Bot manajemen grup Telegram modern berbasis **Node.js 24+ (ESM)**, **grammY**, d
 ### 1. Global Force Subscribe (`/start`) & Anti-Bentrok Grup
 - Memverifikasi keanggotaan user pada **Channel Wajib** sebelum membuka menu utama bot di PM (dengan pengecualian otomatis untuk `OWNER_ID`).
 - Mendukung *deep linking* (`/start set_<chat_id>`) agar Pemilik Grup yang membuka pengaturan dari grup langsung diarahkan ke panel pengaturan setelah lolos verifikasi.
-- **Anti-Spam Multi-Bot di Grup:** Perintah `/start` dan `/settings` polosan di dalam grup otomatis diabaikan agar tidak bentrok dengan bot lain. Menu command `/` Telegram otomatis disinkronkan per *scope* (**PM**, **Member Grup**, dan **Admin Grup**).
+- **Anti-Spam Multi-Bot di Grup:** Perintah `/start` dan `/settings` polosan di dalam grup otomatis diabaikan agar tidak bentrok dengan bot lain. Menu command `/` Telegram otomatis disinkronkan per *scope* (**PM**, **Member Grup**, **Admin Grup**, dan **PM Global Owner**).
 
 ### 2. Panel Pengaturan Interaktif (`/kz` via PM)
 - Ketik `/kz`, `/kzsettings`, atau `/settings@usernamebot` di dalam grup lalu klik tombol untuk mengatur seluruh konfigurasi secara privat di PM bot.
 - **Auto-Clean 1,5 Menit:** Kartu tombol pengaturan (maupun notifikasi penolakan akses) beserta pesan pemicu di grup otomatis terhapus dalam **90 detik** agar chat grup tetap bersih.
-- **Akses Ketat Creator-Only:** Hanya **Global Owner (`OWNER_ID`)** dan **Pemilik Grup (Creator)** yang memiliki wewenang mengubah Welcome, Rules, dan Fsub. Admin biasa tidak dapat mengutak-atik konfigurasi bot, namun tetap bebas dari pengecekan Fsub di grup.
+- **Akses Ketat Creator-Only:** Hanya **Global Owner (`OWNER_ID`)** dan **Pemilik Grup (Creator)** yang memiliki wewenang mengubah Welcome, Rules, Fsub, dan konfigurasi Moderasi. Admin biasa tidak dapat mengutak-atik `/kz`, namun tetap bebas dari Fsub & Anti-Link serta dapat menjalankan perintah moderasi sesuai izin Telegram mereka.
 - Mendukung *Anonymous Creator* di grup (verifikasi User ID asli tetap ditegakkan saat masuk ke PM) serta tombol **Refresh Admin**.
 
 ### 3. Custom Welcome & Clean Service
@@ -39,13 +39,31 @@ Bot manajemen grup Telegram modern berbasis **Node.js 24+ (ESM)**, **grammY**, d
   1. **Mute on Join:** Member baru otomatis di-mute sementara hingga bergabung ke seluruh channel dan menekan tombol verifikasi.
   2. **Delete on Chat:** Pesan member yang belum bergabung otomatis dihapus disertai notifikasi yang terhapus otomatis dalam 15 detik.
 
-### 6. Pemeliharaan Database & Auto-Backup Harian
-- **Migrasi Skema (`PRAGMA user_version`):** Struktur tabel dikelola dengan versioning otomatis di `src/core/db.js` sehingga penambahan kolom/tabel di masa depan (Phase 2) berjalan mulus tanpa menghapus data lama.
+### 6. Moderasi Grup & Anti-Link *(Phase 2A)*
+- **Perintah Lengkap** *(mendukung format standar maupun prefix unik `/kz*`)*:
+  - `/ban`, `/unban` *(atau `/kzban`, `/kzunban`)* — Blokir / buka blokir member via reply atau User ID.
+  - `/mute [durasi] [alasan]`, `/unmute` *(atau `/kzmute`, `/kzunmute`)* — Mute permanen atau berdurasi cepat (`10m`, `2h`, `1d`, `1w`).
+  - `/warn [alasan]`, `/unwarn [all]`, `/warns` *(atau `/kzwarn`, `/kzunwarn`, `/kzwarns`)* — Sistem peringatan otomatis lengkap dengan tombol cepat **♻️ Hapus 1 Warn**. Jika mencapai batas warn (default `3x`, bisa diatur `2x`–`5x` di `/kz`), member otomatis di-**Mute** atau di-**Ban**.
+  - `/purge` *(atau `/kzpurge`)* — Reply pesan batas atas untuk menghapus pesan massal hingga 200 pesan sekali eksekusi (konfirmasi auto-clean dalam 8 detik).
+- **Anti-Link Otomatis:** Dapat diaktifkan per grup lewat `/kz` → **🛡 Moderasi** untuk menghapus pesan berisi URL/tautan dari member biasa (Admin/Creator otomatis bebas).
+- **Toggle Anti-Bentrok:** Jika grup sudah memakai bot moderasi lain, Creator bisa mematikan **Perintah Moderasi** di `/kz` sehingga `/ban`, `/mute`, `/warn`, `/purge` diabaikan total.
+- **Proteksi Target:** Bot otomatis menolak moderasi terhadap dirinya sendiri, `OWNER_ID`, Creator, maupun sesama Admin grup.
+
+### 7. Dashboard Global Owner *(Phase 2B)*
+- **Panel `/kzadmin` (Khusus `OWNER_ID` via PM):**
+  - **Statistik Real-Time:** Jumlah grup aktif/nonaktif, pemakaian fitur (Welcome, Fsub, Anti-Link), total blacklist, metrik database SQLite, RAM, dan uptime.
+  - **Daftar & Kontrol Grup:** Telusuri semua grup secara berhalaman (*pagination*), lihat detail pengaturan grup, paksa bot **🚪 Keluar Grup**, atau **🚫 Blacklist & Keluar** sekali klik.
+  - **Group Membership Tracker (`my_chat_member`):** Otomatis mencatat saat bot masuk/keluar grup dan langsung meninggalkan grup jika grup tersebut ada di Global Blacklist.
+  - **Manajemen Global Blacklist:** Tambah/hapus user atau grup via UI Dashboard atau command cepat `/kzbl <id> [alasan]` dan `/kzunbl <id>`.
+  - **Broadcast Grup Aman:** Kirim pengumuman (teks, foto + caption, atau media lain via `copyMessage`) ke seluruh grup aktif dengan tahap **Preview Konfirmasi**, jeda kirim aman, auto-nonaktifkan grup yang sudah me-kick bot, dan laporan hasil akhir.
+
+### 8. Pemeliharaan Database & Auto-Backup Harian
+- **Migrasi Skema (`PRAGMA user_version`):** Struktur tabel dikelola dengan versioning otomatis di `src/core/db.js` (saat ini **`v2`**) sehingga penambahan kolom/tabel berjalan mulus tanpa menghapus data lama.
 - **Maintenance Ringan Harian:** Menjalankan `PRAGMA wal_checkpoint(TRUNCATE)` dan `PRAGMA optimize` secara otomatis setiap hari pada jam yang ditentukan (default **03:00 WIB**) agar file `-wal` tetap kecil dan query optimal.
 - **Auto-Backup Snapshot Utuh (`VACUUM INTO`):** Menghasilkan 1 file `.db` tunggal yang bersih & padat tanpa mengunci bot, mengirimkannya ke PM `OWNER_ID` (atau channel backup privat via `DB_BACKUP_CHAT_ID`), lalu langsung menghapus file temp dari disk.
-- **Backup Manual (`/kzbackup`):** Perintah khusus `OWNER_ID` untuk mengambil snapshot database kapan saja (jika dipanggil di grup, file tetap dikirim secara privat ke PM Owner agar data tidak bocor).
+- **Backup Manual (`/kzbackup`):** Perintah khusus `OWNER_ID` (juga tersedia tombol cepat di `/kzadmin`) untuk mengambil snapshot database kapan saja.
 
-### 7. Runtime Guard 24/7 & Terminal Logger
+### 9. Runtime Guard 24/7 & Terminal Logger
 - **Smart Error Classifier:** Error runtime wajar Telegram (`403` diblokir/dikick, `400` pesan sudah dihapus/tidak berubah) hanya dicatat di terminal (`WARN`), sedangkan *Critical Error* (bug kode, DB, error 5xx) dicatat di terminal (`ERR`) sekaligus dikirim ke PM `OWNER_ID`.
 - **Anti-Spam Alert:** Dilengkapi cooldown per jenis error (default 5 menit) dan batas global maksimal **5 alert per 15 menit** agar PM Owner tetap bersih.
 - **Polling Supervisor & Auto-Reconnect:** Otomatis menyambung ulang dengan *exponential backoff* (`3s → 6s → 15s → 30s → 60s`), penanganan khusus `409 Conflict` (jeda tenang 10 detik), dan exit bersih saat `401 Unauthorized` atau *crash loop*.
@@ -53,15 +71,25 @@ Bot manajemen grup Telegram modern berbasis **Node.js 24+ (ESM)**, **grammY**, d
 - **Graceful Shutdown:** Menangani `SIGINT`/`SIGTERM` dari Pterodactyl dengan menghentikan polling dan menutup koneksi SQLite WAL secara aman (`closeDb()`).
 - **Zero-Dependency Terminal Logger:** Output console minimalis dengan timestamp WIB, warna ANSI (`node:util` `styleText`), level filter (`LOG_LEVEL`), dan banner startup.
 
-### 8. Daftar Perintah Ringkas
+---
+
+## 📋 Daftar Perintah Ringkas
+
 | Perintah | Lokasi | Akses | Fungsi |
 | :--- | :--- | :--- | :--- |
 | `/start` | PM *(di grup wajib `/start@bot`)* | Semua | Menu utama & verifikasi Global Fsub |
 | `/kz`, `/kzsettings`, `/settings@bot` | Grup | Creator & Owner | Buka panel pengaturan grup via PM (auto-clean 1,5 menit) |
 | `/rules`, `/kzrules` | Grup | Semua | Menampilkan aturan grup |
 | `/id`, `/kzid` | PM & Grup | Semua | Menampilkan User ID & Chat ID dengan tombol salin cepat |
-| `/cancel` | PM | Creator & Owner | Membatalkan input teks/media/Fsub yang sedang berjalan |
-| `/kzbackup` | PM & Grup | Global Owner | Menjalankan maintenance ringan & kirim snapshot `.db` ke PM Owner |
+| `/ban`, `/unban` *(+`/kz*`)* | Grup | Admin (`Restrict`) | Ban / unban member dari grup |
+| `/mute`, `/unmute` *(+`/kz*`)* | Grup | Admin (`Restrict`) | Mute permanen atau berdurasi (`10m`/`2h`/`1d`) & unmute |
+| `/warn`, `/unwarn` *(+`/kz*`)* | Grup | Admin (`Restrict`) | Beri / hapus peringatan (auto-mute/ban saat batas tercapai) |
+| `/warns`, `/kzwarns` | Grup | Semua | Cek jumlah & riwayat peringatan |
+| `/purge`, `/kzpurge` | Grup | Admin (`Delete`) | Hapus pesan massal (reply batas atas, maks 200 pesan) |
+| `/cancel` | PM | Creator & Owner | Membatalkan sesi input yang sedang berjalan |
+| `/kzadmin` | PM | Global Owner | Buka Dashboard Global Owner (statistik, grup, blacklist, broadcast) |
+| `/kzbl`, `/kzunbl` | PM & Grup | Global Owner | Tambah / hapus user atau grup pada Global Blacklist |
+| `/kzbackup` | PM & Grup | Global Owner | Maintenance ringan & kirim snapshot `.db` ke PM Owner |
 
 ---
 
@@ -76,15 +104,17 @@ kayzen-assisten/
 │   ├── core/
 │   │   ├── backup.js             # Scheduler maintenance harian, auto-backup, & /kzbackup
 │   │   ├── cache.js              # In-memory TTL cache
-│   │   ├── db.js                 # Skema SQLite WAL, migrasi user_version, maintenance, & VACUUM INTO
+│   │   ├── db.js                 # Skema SQLite WAL (v2), migrasi user_version, warns, blacklist, & VACUUM INTO
 │   │   ├── guard.js              # Runtime Guard 24/7, API 429 retry, & alert PM Owner
-│   │   └── permissions.js        # Hirarki akses (Creator-only settings & bypass Fsub admin)
+│   │   └── permissions.js        # Hirarki akses (Creator-only settings & izin moderasi admin)
 │   ├── lib/
 │   │   └── logger.js             # Terminal logger berwarna (WIB, zero-dependency)
 │   ├── modules/
 │   │   ├── fsub.js               # Logika Force Subscribe 3 channel (Mute & Delete)
+│   │   ├── moderation.js         # Moderasi grup (/ban, /mute, /warn, /purge) & Anti-Link
+│   │   ├── owner.js              # Dashboard Global Owner (/kzadmin), Broadcast, Blacklist, & Group Tracker
 │   │   ├── rules.js              # Perintah /rules & /kzrules grup
-│   │   ├── settings.js           # Panel interaktif /kz via PM & Native Channel Picker
+│   │   ├── settings.js           # Panel interaktif /kz via PM, Native Channel Picker, & menu Moderasi
 │   │   └── welcome.js            # Custom Welcome, Clean Welcome, & Clean Service
 │   ├── ui/
 │   │   ├── buttons.js            # Helper pembuat tombol inline
@@ -181,11 +211,11 @@ Jika suatu saat server down, reinstall panel, atau pindah hosting, kembalikan da
    - `kayzen.db-wal` *(jika ada — wajib dihapus agar tidak bentrok)*
    - `kayzen.db-shm` *(jika ada — wajib dihapus agar tidak bentrok)*
 3. **Upload** file `kayzen-backup-YYYY-MM-DD.db` dari Telegram ke dalam folder `data/`, lalu **rename** menjadi `kayzen.db`.
-4. **Start** kembali bot — seluruh pengaturan Welcome, Rules, Fsub, dan Blacklist akan kembali utuh.
+4. **Start** kembali bot — seluruh pengaturan Welcome, Rules, Fsub, Moderasi, Warns, dan Blacklist akan kembali utuh.
 
 ---
 
-## 🗺️ Roadmap Selanjutnya (Phase 2)
-- [ ] **Moderasi Grup:** Perintah `/ban`, `/unban`, `/mute`, `/unmute`, `/warn`, dan `/purge`.
-- [ ] **Dashboard Global Owner:** Statistik total grup aktif, broadcast pengumuman, dan manajemen blacklist.
-- [ ] **AI Smart Guard:** Filter anti-spam otomatis dan auto-reply FAQ berbasis Gemini API.
+## 🗺️ Roadmap
+- [x] **Phase 2A — Moderasi Grup:** Perintah `/ban`, `/unban`, `/mute`, `/unmute`, `/warn`, `/unwarn`, `/warns`, `/purge`, dan Anti-Link per grup.
+- [x] **Phase 2B — Dashboard Global Owner:** Panel `/kzadmin`, statistik total grup aktif, group tracker, broadcast pengumuman, dan manajemen Global Blacklist.
+- [ ] **Phase 2C — AI Smart Guard:** Filter anti-spam otomatis dan auto-reply FAQ berbasis Gemini API.

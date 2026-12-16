@@ -68,6 +68,7 @@ function buildMainMenu(chatId) {
   const cfg = getGroupConfig(chatId);
   const title = cfg.title || `Grup ${chatId}`;
   const fsubModeLabel = cfg.fsub_mode === "mute" ? "Mute on Join" : "Delete on Chat";
+  const warnActionLabel = cfg.warn_action === "ban" ? "Ban" : "Mute";
 
   return new RichMessageBuilder()
     .addHeading(`⚙️ Pengaturan: ${title}`)
@@ -78,6 +79,8 @@ function buildMainMenu(chatId) {
         ["Clean Welcome", statusBadge(cfg.clean_welcome)],
         ["Clean Service", statusBadge(cfg.clean_service)],
         ["Fsub", `${statusBadge(cfg.fsub_enabled)} (${cfg.fsub_channels.length}/3 · ${fsubModeLabel})`],
+        ["Moderasi", `${statusBadge(cfg.mod_enabled)} (Warn ${cfg.warn_limit}x → ${warnActionLabel})`],
+        ["Anti-Link", statusBadge(cfg.antilink_enabled)],
       ]
     )
     .addButtonRow([
@@ -86,9 +89,61 @@ function buildMainMenu(chatId) {
     ])
     .addButtonRow([
       { label: `🔒 Fsub (${cfg.fsub_channels.length}/3)`, callbackData: `set:fsub:${chatId}`, style: "primary" },
-      { label: "🔄 Refresh Admin", callbackData: `set:refresh:${chatId}` },
+      { label: "🛡 Moderasi", callbackData: `set:mod:${chatId}`, style: "primary" },
     ])
-    .addButtonRow([{ label: "❌ Tutup", callbackData: "set:close", style: "danger" }]);
+    .addButtonRow([
+      { label: "🔄 Refresh Admin", callbackData: `set:refresh:${chatId}` },
+      { label: "❌ Tutup", callbackData: "set:close", style: "danger" },
+    ]);
+}
+
+function buildModMenu(chatId) {
+  const cfg = getGroupConfig(chatId);
+  const title = cfg.title || `Grup ${chatId}`;
+  const warnActionText = cfg.warn_action === "ban" ? "🚫 Ban" : "🔇 Mute";
+
+  return new RichMessageBuilder()
+    .addHeading(`🛡 Pengaturan Moderasi — ${title}`)
+    .addTable(
+      ["Opsi", "Nilai"],
+      [
+        ["Perintah Moderasi", statusBadge(cfg.mod_enabled)],
+        ["Anti-Link", statusBadge(cfg.antilink_enabled)],
+        ["Batas Warn", `${cfg.warn_limit}x peringatan`],
+        ["Aksi Maks Warn", warnActionText],
+      ]
+    )
+    .addQuote(
+      "Perintah aktif di grup: /ban, /unban, /mute, /unmute, /warn, /unwarn, /warns, /purge (juga mendukung prefix /kz*).\n" +
+        "Jika grup sudah memakai bot moderasi lain, matikan 'Perintah Moderasi' agar tidak bentrok."
+    )
+    .addButtonRow([
+      {
+        label: cfg.mod_enabled ? "🔴 Matikan Moderasi" : "🟢 Aktifkan Moderasi",
+        callbackData: `set:m_toggle:${chatId}`,
+        style: cfg.mod_enabled ? "danger" : "success",
+      },
+    ])
+    .addButtonRow([
+      {
+        label: cfg.antilink_enabled ? "🔗 Anti-Link: ON" : "🔗 Anti-Link: OFF",
+        callbackData: `set:m_antilink:${chatId}`,
+        style: cfg.antilink_enabled ? "success" : "primary",
+      },
+    ])
+    .addButtonRow([
+      {
+        label: `⚠️ Batas Warn: ${cfg.warn_limit}x`,
+        callbackData: `set:m_wlimit:${chatId}`,
+        style: "primary",
+      },
+      {
+        label: `⚖️ Aksi: ${cfg.warn_action === "ban" ? "Ban" : "Mute"}`,
+        callbackData: `set:m_waction:${chatId}`,
+        style: "primary",
+      },
+    ])
+    .addButtonRow([{ label: "⬅️ Kembali", callbackData: `set:home:${chatId}` }]);
 }
 
 function buildWelcomeMenu(chatId) {
@@ -623,6 +678,38 @@ export function registerSettingsModule(bot) {
         updateGroupConfig(chatId, { fsub_channels: updated });
         await ctx.answerCallbackQuery({ text: "Channel Fsub dihapus!" });
         return buildFsubMenu(chatId).edit(ctx);
+      }
+
+      /* --- MODERASI --- */
+      case "mod":
+        clearPendingInput(ctx.from.id);
+        await ctx.answerCallbackQuery();
+        return buildModMenu(chatId).edit(ctx);
+
+      case "m_toggle":
+        updateGroupConfig(chatId, { mod_enabled: !cfg.mod_enabled });
+        await ctx.answerCallbackQuery({ text: "Status Moderasi diperbarui!" });
+        return buildModMenu(chatId).edit(ctx);
+
+      case "m_antilink":
+        updateGroupConfig(chatId, { antilink_enabled: !cfg.antilink_enabled });
+        await ctx.answerCallbackQuery({ text: "Status Anti-Link diperbarui!" });
+        return buildModMenu(chatId).edit(ctx);
+
+      case "m_wlimit": {
+        const nextLimit = cfg.warn_limit >= 5 ? 2 : cfg.warn_limit + 1;
+        updateGroupConfig(chatId, { warn_limit: nextLimit });
+        await ctx.answerCallbackQuery({ text: `Batas Warn diubah menjadi ${nextLimit}x` });
+        return buildModMenu(chatId).edit(ctx);
+      }
+
+      case "m_waction": {
+        const nextAction = cfg.warn_action === "mute" ? "ban" : "mute";
+        updateGroupConfig(chatId, { warn_action: nextAction });
+        await ctx.answerCallbackQuery({
+          text: `Aksi Maks Warn diubah ke: ${nextAction === "ban" ? "Ban" : "Mute"}`,
+        });
+        return buildModMenu(chatId).edit(ctx);
       }
 
       default:
