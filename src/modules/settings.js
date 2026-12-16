@@ -223,6 +223,116 @@ function buildFsubMenu(chatId) {
   return ui;
 }
 
+const CHANNEL_ADMIN_RIGHTS = {
+  is_anonymous: false,
+  can_manage_chat: true,
+  can_delete_messages: false,
+  can_manage_video_chats: false,
+  can_restrict_members: false,
+  can_promote_members: false,
+  can_change_info: false,
+  can_invite_users: false,
+  can_post_stories: false,
+  can_edit_stories: false,
+  can_delete_stories: false,
+};
+
+function buildChannelPickerKeyboard() {
+  return {
+    keyboard: [
+      [
+        {
+          text: "📢 Pilih Channel",
+          style: "primary",
+          request_chat: {
+            request_id: 101,
+            chat_is_channel: true,
+            user_administrator_rights: CHANNEL_ADMIN_RIGHTS,
+            bot_administrator_rights: CHANNEL_ADMIN_RIGHTS,
+            request_title: true,
+            request_username: true,
+          },
+        },
+      ],
+      [{ text: "❌ Batal", style: "danger" }],
+    ],
+    resize_keyboard: true,
+    one_time_keyboard: true,
+  };
+}
+
+async function registerFsubChannel(ctx, chatId, channelTarget) {
+  try {
+    const chatInfo = await ctx.api.getChat(channelTarget);
+
+    if (chatInfo.type !== "channel") {
+      return ctx.reply(
+        "⚠️ Target yang dipilih bukan <b>Channel</b>. Pilih channel yang valid ya.",
+        { parse_mode: "HTML" }
+      );
+    }
+
+    const botMember = await ctx.api.getChatMember(chatInfo.id, ctx.me.id);
+    if (!["administrator", "creator"].includes(botMember.status)) {
+      return ctx.reply(
+        `⚠️ Bot belum menjadi <b>Admin</b> di <b>${esc(chatInfo.title || String(channelTarget))}</b>.\n` +
+          `Jadikan bot sebagai Admin di channel tersebut dulu, lalu pilih ulang tombol <b>📢 Pilih Channel</b> ya!`,
+        { parse_mode: "HTML" }
+      );
+    }
+
+    const cfg = getGroupConfig(chatId);
+    const alreadyExists = cfg.fsub_channels.some((c) => String(c.id) === String(chatInfo.id));
+    if (alreadyExists) {
+      clearPendingInput(ctx.from.id);
+      await ctx.reply("ℹ️ Channel tersebut sudah terdaftar di daftar Fsub.", {
+        reply_markup: { remove_keyboard: true },
+      });
+      return buildFsubMenu(chatId).send(ctx);
+    }
+
+    let url = chatInfo.username
+      ? `https://t.me/${chatInfo.username}`
+      : chatInfo.invite_link || "";
+
+    // Fallback: generate invite link otomatis jika channel private belum punya link utama
+    if (!url && botMember.can_invite_users) {
+      url = await ctx.api.exportChatInviteLink(chatInfo.id).catch(() => "");
+    }
+
+    if (!url) {
+      return ctx.reply(
+        "⚠️ Channel private ini belum punya invite link aktif. Buat invite link dulu di pengaturan channel (atau beri bot izin <b>Invite Users</b>), lalu coba lagi.",
+        { parse_mode: "HTML" }
+      );
+    }
+
+    const channelTitle = chatInfo.title || String(channelTarget);
+    const updatedChannels = [
+      ...cfg.fsub_channels,
+      { id: String(chatInfo.id), title: channelTitle, url },
+    ].slice(0, 3);
+
+    updateGroupConfig(chatId, { fsub_channels: updatedChannels });
+    clearPendingInput(ctx.from.id);
+
+    await ctx.reply(
+      `✅ Channel <b>${esc(channelTitle)}</b> (<code>${esc(String(chatInfo.id))}</code>) berhasil ditambahkan ke Fsub!`,
+      {
+        parse_mode: "HTML",
+        reply_markup: { remove_keyboard: true },
+      }
+    );
+    return buildFsubMenu(chatId).send(ctx);
+  } catch (err) {
+    logger.warn("SETTINGS", `Gagal akses channel Fsub (${channelTarget})`, err);
+    return ctx.reply(
+      "⚠️ Gagal mengakses channel tersebut. Pastikan channel valid dan bot sudah dijadikan <b>Admin</b> di channel itu, atau pakai tombol <b>📢 Pilih Channel</b> di bawah.",
+      { parse_mode: "HTML" }
+    );
+  }
+}
+
 /* ===========================
  * ENTRY POINT DEEP LINK PM
  * =========================== */
@@ -286,6 +396,11 @@ export function registerSettingsModule(bot) {
     if (!pending) return;
 
     clearPendingInput(ctx.from.id);
+    if (pending.action === "fsub_add") {
+      await ctx.reply("❎ Penambahan channel Fsub dibatalkan.", {
+        reply_markup: { remove_keyboard: true },
+      });
+    }
     await buildMainMenu(pending.chatId).send(ctx);
   });
 
@@ -465,12 +580,19 @@ export function registerSettingsModule(bot) {
         }
         setPendingInput(ctx.from.id, chatId, "fsub_add");
         await ctx.answerCallbackQuery();
-        return new RichMessageBuilder()
+        await new RichMessageBuilder()
           .addHeading("➕ Tambah Channel Fsub")
-          .addParagraph("Kirim `@username` channel (contoh: `@infokayzen`) atau **Channel ID** (`-100xxx`).")
-          .addQuote("Pastikan bot ini sudah dijadikan Admin di channel tersebut agar bisa mengecek status member.")
-          .addButtonRow([{ label: "❌ Batal", callbackData: `set:fsub:${chatId}`, style: "danger" }])
+          .addParagraph(
+            "Klik tombol 📢 Pilih Channel di bawah untuk ambil ID channel otomatis, atau ketik manual `@username` / ID (`-100xxx`)."
+          )
+          .addQuote(
+            "Jika bot belum menjadi Admin di channel yang dipilih, Telegram akan otomatis menampilkan konfirmasi untuk menjadikan bot Admin."
+          )
           .edit(ctx);
+
+        return ctx.reply("👇 Pilih channel langsung dari daftar di bawah ini:", {
+          reply_markup: buildChannelPickerKeyboard(),
+        });
 
       case "f_del": {
         const idx = Number(extra);
@@ -553,56 +675,27 @@ export function registerSettingsModule(bot) {
     }
 
     if (action === "fsub_add") {
-      const channelInput = text.replace(/^https?:\/\/t\.me\//i, "@");
-      if (!channelInput) return ctx.reply("Kirim `@username` channel atau ID `-100xxx`.");
-
-      try {
-        const chatInfo = await ctx.api.getChat(channelInput);
-        const botMember = await ctx.api.getChatMember(chatInfo.id, ctx.me.id);
-
-        if (!["administrator", "creator"].includes(botMember.status)) {
-          return ctx.reply(
-            `⚠️ Bot belum menjadi **Admin** di ${esc(chatInfo.title || channelInput)}. Jadikan admin dulu lalu kirim ulang ya!`,
-            { parse_mode: "HTML" }
-          );
-        }
-
-        const cfg = getGroupConfig(chatId);
-        const alreadyExists = cfg.fsub_channels.some((c) => String(c.id) === String(chatInfo.id));
-        if (alreadyExists) {
-          clearPendingInput(ctx.from.id);
-          await ctx.reply("ℹ️ Channel tersebut sudah terdaftar di daftar Fsub.");
-          return buildFsubMenu(chatId).send(ctx);
-        }
-
-        const url = chatInfo.username
-          ? `https://t.me/${chatInfo.username}`
-          : chatInfo.invite_link || "";
-
-        if (!url) {
-          return ctx.reply(
-            "⚠️ Channel private ini tidak punya invite link aktif. Buat invite link dulu atau gunakan channel public (`@username`)."
-          );
-        }
-
-        const updatedChannels = [
-          ...cfg.fsub_channels,
-          { id: String(chatInfo.id), title: chatInfo.title || channelInput, url },
-        ].slice(0, 3);
-
-        updateGroupConfig(chatId, { fsub_channels: updatedChannels });
+      if (text === "❌ Batal") {
         clearPendingInput(ctx.from.id);
-        await ctx.reply(`✅ Channel <b>${esc(chatInfo.title || channelInput)}</b> ditambahkan ke Fsub!`, {
-          parse_mode: "HTML",
+        await ctx.reply("❎ Penambahan channel Fsub dibatalkan.", {
+          reply_markup: { remove_keyboard: true },
         });
         return buildFsubMenu(chatId).send(ctx);
-      } catch (err) {
-        logger.warn("SETTINGS", `Gagal akses channel Fsub (${channelInput})`, err);
+      }
+
+      if (ctx.message.chat_shared?.chat_id) {
+        return registerFsubChannel(ctx, chatId, String(ctx.message.chat_shared.chat_id));
+      }
+
+      const channelInput = text.replace(/^https?:\/\/t\.me\//i, "@");
+      if (!channelInput) {
         return ctx.reply(
-          "⚠️ Gagal mengakses channel tersebut. Pastikan username/ID benar dan bot sudah dijadikan **Admin** di channel itu.",
-          { parse_mode: "Markdown" }
+          "Klik tombol <b>📢 Pilih Channel</b> di bawah, atau kirim <code>@username</code> / ID <code>-100xxx</code>.",
+          { parse_mode: "HTML" }
         );
       }
+
+      return registerFsubChannel(ctx, chatId, channelInput);
     }
 
     return next();
