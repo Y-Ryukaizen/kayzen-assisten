@@ -2,10 +2,10 @@ import { getGroupConfig } from "../core/db.js";
 import { RichMessageBuilder } from "../ui/RichMessageBuilder.js";
 
 export function registerRulesModule(bot) {
-  bot.command("rules", async (ctx) => {
+  bot.command(["rules", "kzrules"], async (ctx) => {
     if (ctx.chat.type === "private") {
       return new RichMessageBuilder()
-        .addParagraph("Perintah `/rules` hanya bisa digunakan di dalam grup.")
+        .addParagraph("Perintah `/rules` atau `/kzrules` hanya bisa digunakan di dalam grup.")
         .send(ctx);
     }
 

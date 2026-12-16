@@ -347,14 +347,50 @@ export async function openSettingsMenu(ctx, chatId) {
  * REGISTER MODULE
  * =========================== */
 
+const GROUP_AUTOCLEAN_MS = 90_000;
+
+function getCommandToken(ctx) {
+  const text = ctx.message?.text || "";
+  const entity = ctx.message?.entities?.find((e) => e.type === "bot_command" && e.offset === 0);
+  if (!entity) return "";
+  return text.slice(entity.offset, entity.offset + entity.length).toLowerCase();
+}
+
+function isTargetedSettingsCommand(ctx) {
+  const token = getCommandToken(ctx);
+  if (token.startsWith("/kz")) return true;
+  const username = ctx.me?.username?.toLowerCase();
+  return Boolean(username && token === `/settings@${username}`);
+}
+
+function scheduleAutoClean(ctx, botMessageId) {
+  const chatId = ctx.chat?.id;
+  const userMessageId = ctx.message?.message_id;
+  if (!chatId) return;
+
+  const timer = setTimeout(() => {
+    if (botMessageId) {
+      ctx.api.deleteMessage(chatId, botMessageId).catch(() => {});
+    }
+    if (userMessageId) {
+      ctx.api.deleteMessage(chatId, userMessageId).catch(() => {});
+    }
+  }, GROUP_AUTOCLEAN_MS);
+
+  timer.unref?.();
+}
+
 export function registerSettingsModule(bot) {
-  // 1. Command /settings di grup
-  bot.command("settings", async (ctx) => {
+  // 1. Command pengaturan grup: /kz, /kzsettings (unik), atau /settings@usernamebot (anti-bentrok)
+  bot.command(["kz", "kzsettings", "settings"], async (ctx) => {
     if (ctx.chat.type === "private") {
       return new RichMessageBuilder()
-        .addParagraph("Jalankan perintah `/settings` langsung di dalam grup yang ingin kamu atur.")
+        .addParagraph("Jalankan perintah `/kz` langsung di dalam grup yang ingin kamu atur.")
         .send(ctx);
     }
+
+    // Di grup, abaikan /settings polosan agar tidak bentrok dengan bot lain
+    if (!isTargetedSettingsCommand(ctx)) return;
 
     // Jika Creator menyalakan Remain Anonymous di grup, izinkan memunculkan tombol deep link
     // lalu verifikasi ketat tetap dilakukan pakai User ID asli saat membuka PM
@@ -363,19 +399,25 @@ export function registerSettingsModule(bot) {
       isAnonymousGroupAdmin || (await isGroupCreatorOrOwner(ctx.api, ctx.chat.id, ctx.from?.id));
 
     if (!allowed) {
-      return new RichMessageBuilder()
+      const deniedMsg = await new RichMessageBuilder()
         .addParagraph("⛔ Akses ditolak. Hanya Pemilik Grup (Creator) yang bisa membuka pengaturan bot ini.")
+        .addRawHtml("<i>Pesan ini akan terhapus otomatis dalam 1,5 menit.</i>")
         .send(ctx);
+      scheduleAutoClean(ctx, deniedMsg?.message_id);
+      return;
     }
 
     updateGroupConfig(ctx.chat.id, { title: ctx.chat.title || "" });
     const deepLink = `https://t.me/${ctx.me.username}?start=set_${ctx.chat.id}`;
 
-    await new RichMessageBuilder()
+    const sentMsg = await new RichMessageBuilder()
       .addHeading(`⚙️ Pengaturan ${ctx.chat.title || "Grup"}`)
       .addParagraph("Klik tombol di bawah untuk mengatur Welcome, Rules, dan Fsub secara privat lewat PM bot.")
+      .addRawHtml("<i>Pesan ini akan terhapus otomatis dalam 1,5 menit.</i>")
       .addButtonRow([{ label: "⚙️ Buka Pengaturan di PM", url: deepLink, style: "primary" }])
       .send(ctx);
+
+    scheduleAutoClean(ctx, sentMsg?.message_id);
   });
 
   // 2. Command /cancel di PM buat batalin input

@@ -32,7 +32,7 @@ async function sendStartHome(ctx) {
     .addParagraph(
       "Saya Kayzen Assisten — bot manajemen grup modern untuk atur Welcome, Rules, dan Force Subscribe (Fsub) hingga 3 channel."
     )
-    .addQuote("Klik tombol di bawah untuk memasukkan saya ke grup kamu, lalu ketik `/settings` di dalam grup.")
+    .addQuote("Klik tombol di bawah untuk memasukkan saya ke grup kamu, lalu ketik `/kz` di dalam grup.")
     .addButtonRow([{ label: "➕ Tambahkan ke Grup", url: addGroupUrl, style: "primary" }]);
 
   const footerRow = [];
@@ -87,12 +87,70 @@ async function checkGlobalFsub(ctx, payload = "") {
   return false;
 }
 
+const GROUP_START_AUTOCLEAN_MS = 90_000;
+
+function isExplicitBotStart(ctx) {
+  const text = ctx.message?.text || "";
+  const entity = ctx.message?.entities?.find((e) => e.type === "bot_command" && e.offset === 0);
+  if (!entity) return false;
+  const token = text.slice(entity.offset, entity.offset + entity.length).toLowerCase();
+  const username = ctx.me?.username?.toLowerCase();
+  return Boolean(username && token === `/start@${username}`);
+}
+
+async function syncBotCommands(botInstance) {
+  try {
+    await botInstance.api.setMyCommands(
+      [
+        { command: "start", description: "Mulai & buka menu utama bot" },
+        { command: "id", description: "Cek User ID kamu" },
+        { command: "cancel", description: "Batalkan input yang sedang berjalan" },
+      ],
+      { scope: { type: "all_private_chats" } }
+    );
+
+    await botInstance.api.setMyCommands(
+      [
+        { command: "rules", description: "Lihat aturan grup" },
+        { command: "id", description: "Cek User ID & Chat ID grup" },
+      ],
+      { scope: { type: "all_group_chats" } }
+    );
+
+    await botInstance.api.setMyCommands(
+      [
+        { command: "kz", description: "Pengaturan grup di PM (Khusus Creator)" },
+        { command: "rules", description: "Lihat aturan grup" },
+        { command: "id", description: "Cek User ID & Chat ID grup" },
+      ],
+      { scope: { type: "all_chat_administrators" } }
+    );
+
+    logger.ok("BOT", "Menu command Telegram disinkronkan per scope (PM / Grup / Admin)");
+  } catch (err) {
+    logger.warn("BOT", "Gagal menyinkronkan menu command Telegram", err);
+  }
+}
+
 // 2. Command /start (Global Fsub + Deep Link /settings)
 bot.command("start", async (ctx) => {
   if (ctx.chat.type !== "private") {
-    return new RichMessageBuilder()
-      .addParagraph("👋 Halo! Untuk mengatur grup, ketik `/settings` di grup ini.")
+    // Di grup, abaikan /start polosan agar tidak bentrok dengan bot lain
+    if (!isExplicitBotStart(ctx)) return;
+
+    const sentMsg = await new RichMessageBuilder()
+      .addParagraph("👋 Halo! Untuk mengatur grup ini, ketik `/kz` (khusus Pemilik Grup / Creator).")
+      .addRawHtml("<i>Pesan ini akan terhapus otomatis dalam 1,5 menit.</i>")
       .send(ctx);
+
+    const chatId = ctx.chat.id;
+    const userMsgId = ctx.message?.message_id;
+    const timer = setTimeout(() => {
+      if (sentMsg?.message_id) ctx.api.deleteMessage(chatId, sentMsg.message_id).catch(() => {});
+      if (userMsgId) ctx.api.deleteMessage(chatId, userMsgId).catch(() => {});
+    }, GROUP_START_AUTOCLEAN_MS);
+    timer.unref?.();
+    return;
   }
 
   const payload = ctx.match?.trim() || "";
@@ -136,8 +194,8 @@ bot.callbackQuery(/^gfsub:verify:(.*)$/, async (ctx) => {
   await sendStartHome(ctx);
 });
 
-// 3. Command /id
-bot.command("id", async (ctx) => {
+// 3. Command /id & /kzid
+bot.command(["id", "kzid"], async (ctx) => {
   const userId = String(ctx.from?.id ?? "-");
   const chatId = String(ctx.chat?.id ?? "-");
 
@@ -173,6 +231,7 @@ await startBotWithGuard(bot, (botInfo, { isReconnect }) => {
       logLevel: env.LOG_LEVEL,
     });
     logger.ok("BOT", `Polling aktif — @${botInfo.username} Aktif`);
+    void syncBotCommands(bot);
   } else {
     logger.ok("POLLING", `Reconnect berhasil — @${botInfo.username} kembali online`);
   }
