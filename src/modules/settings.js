@@ -1,5 +1,5 @@
 import { getGroupConfig, updateGroupConfig } from "../core/db.js";
-import { hasGroupPermission, invalidateAdminCache } from "../core/permissions.js";
+import { invalidateAdminCache, isGroupCreatorOrOwner } from "../core/permissions.js";
 import { logger } from "../lib/logger.js";
 import { RichMessageBuilder, esc } from "../ui/RichMessageBuilder.js";
 import { formatWelcomeText } from "./welcome.js";
@@ -223,20 +223,6 @@ function buildFsubMenu(chatId) {
   return ui;
 }
 
-const CHANNEL_ADMIN_RIGHTS = {
-  is_anonymous: false,
-  can_manage_chat: true,
-  can_delete_messages: false,
-  can_manage_video_chats: false,
-  can_restrict_members: false,
-  can_promote_members: false,
-  can_change_info: false,
-  can_invite_users: false,
-  can_post_stories: false,
-  can_edit_stories: false,
-  can_delete_stories: false,
-};
-
 function buildChannelPickerKeyboard() {
   return {
     keyboard: [
@@ -247,8 +233,6 @@ function buildChannelPickerKeyboard() {
           request_chat: {
             request_id: 101,
             chat_is_channel: true,
-            user_administrator_rights: CHANNEL_ADMIN_RIGHTS,
-            bot_administrator_rights: CHANNEL_ADMIN_RIGHTS,
             request_title: true,
             request_username: true,
           },
@@ -338,10 +322,10 @@ async function registerFsubChannel(ctx, chatId, channelTarget) {
  * =========================== */
 
 export async function openSettingsMenu(ctx, chatId) {
-  const allowed = await hasGroupPermission(ctx.api, chatId, ctx.from.id);
+  const allowed = await isGroupCreatorOrOwner(ctx.api, chatId, ctx.from.id);
   if (!allowed) {
     return new RichMessageBuilder()
-      .addParagraph("⛔ Akses ditolak. Hanya **Admin / Creator** grup tersebut yang bisa membuka pengaturan.")
+      .addParagraph("⛔ Akses ditolak. Hanya Pemilik Grup (Creator) yang bisa membuka pengaturan bot ini.")
       .send(ctx);
   }
 
@@ -368,14 +352,19 @@ export function registerSettingsModule(bot) {
   bot.command("settings", async (ctx) => {
     if (ctx.chat.type === "private") {
       return new RichMessageBuilder()
-        .addParagraph("Jalankan perintah `/settings` langsung di dalam **grup** yang ingin kamu atur.")
+        .addParagraph("Jalankan perintah `/settings` langsung di dalam grup yang ingin kamu atur.")
         .send(ctx);
     }
 
-    const allowed = await hasGroupPermission(ctx.api, ctx.chat.id, ctx.from.id);
+    // Jika Creator menyalakan Remain Anonymous di grup, izinkan memunculkan tombol deep link
+    // lalu verifikasi ketat tetap dilakukan pakai User ID asli saat membuka PM
+    const isAnonymousGroupAdmin = ctx.message?.sender_chat?.id === ctx.chat.id;
+    const allowed =
+      isAnonymousGroupAdmin || (await isGroupCreatorOrOwner(ctx.api, ctx.chat.id, ctx.from?.id));
+
     if (!allowed) {
       return new RichMessageBuilder()
-        .addParagraph("⛔ Hanya **Admin Grup** yang bisa membuka pengaturan.")
+        .addParagraph("⛔ Akses ditolak. Hanya Pemilik Grup (Creator) yang bisa membuka pengaturan bot ini.")
         .send(ctx);
     }
 
@@ -422,20 +411,12 @@ export function registerSettingsModule(bot) {
       return ctx.answerCallbackQuery({ text: "Data grup tidak valid.", show_alert: true });
     }
 
-    // Cek permission (khusus Fsub butuh izin restrict members / creator)
-    const isFsubAction = action.startsWith("f_");
-    const allowed = await hasGroupPermission(
-      ctx.api,
-      chatId,
-      ctx.from.id,
-      isFsubAction ? "can_restrict_members" : null
-    );
+    // Kunci penuh panel /settings: hanya Global Owner & Creator grup
+    const allowed = await isGroupCreatorOrOwner(ctx.api, chatId, ctx.from.id);
 
     if (!allowed) {
       return ctx.answerCallbackQuery({
-        text: isFsubAction
-          ? "⛔ Butuh izin Restrict Members / Creator grup untuk atur Fsub."
-          : "⛔ Kamu bukan Admin di grup ini.",
+        text: "⛔ Akses ditolak. Hanya Pemilik Grup (Creator) yang bisa mengatur bot ini.",
         show_alert: true,
       });
     }
@@ -586,7 +567,7 @@ export function registerSettingsModule(bot) {
             "Klik tombol 📢 Pilih Channel di bawah untuk ambil ID channel otomatis, atau ketik manual `@username` / ID (`-100xxx`)."
           )
           .addQuote(
-            "Jika bot belum menjadi Admin di channel yang dipilih, Telegram akan otomatis menampilkan konfirmasi untuk menjadikan bot Admin."
+            "Pastikan bot ini sudah dijadikan Admin di channel yang kamu pilih agar bot bisa mengecek status member."
           )
           .edit(ctx);
 
@@ -618,6 +599,14 @@ export function registerSettingsModule(bot) {
     if (ctx.message.text?.startsWith("/")) return next();
 
     const { chatId, action } = pending;
+    const allowed = await isGroupCreatorOrOwner(ctx.api, chatId, ctx.from.id);
+    if (!allowed) {
+      clearPendingInput(ctx.from.id);
+      return ctx.reply("⛔ Akses ditolak. Hanya Pemilik Grup (Creator) yang bisa mengatur bot ini.", {
+        reply_markup: { remove_keyboard: true },
+      });
+    }
+
     const text = ctx.message.text?.trim() || "";
 
     if (action === "welcome_text") {

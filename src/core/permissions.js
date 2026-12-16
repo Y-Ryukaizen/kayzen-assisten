@@ -46,6 +46,18 @@ export async function getUserRole(api, chatId, userId) {
 }
 
 /**
+ * Cek apakah user adalah Global Owner atau Pemilik Grup (Creator).
+ * Dipakai untuk mengunci penuh panel /settings agar admin biasa tidak bisa mengubah konfigurasi bot.
+ */
+export async function isGroupCreatorOrOwner(api, chatId, userId) {
+  if (isGlobalOwner(userId)) return true;
+
+  const admins = await getChatAdmins(api, chatId);
+  const member = admins.find((m) => m.user.id === Number(userId));
+  return member?.status === "creator";
+}
+
+/**
  * Cek apakah user boleh akses fitur admin grup.
  * requiredPerm opsional, misal: 'can_change_info', 'can_restrict_members', 'can_delete_messages'
  */
