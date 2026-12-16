@@ -1,15 +1,18 @@
 import { mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { logger } from "../lib/logger.js";
 import { groupConfigCache } from "./cache.js";
 
 mkdirSync("data", { recursive: true });
 
 export const db = new DatabaseSync("data/kayzen.db");
+let dbClosed = false;
 
-// Optimasi performa SQLite untuk banyak grup sekaligus
+// Optimasi performa & ketahanan concurrency SQLite untuk banyak grup sekaligus
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA synchronous = NORMAL;
+  PRAGMA busy_timeout = 5000;
 
   CREATE TABLE IF NOT EXISTS groups (
     chat_id TEXT PRIMARY KEY,
@@ -36,6 +39,15 @@ db.exec(`
   );
 `);
 
+function safeJsonParse(raw, fallback, fieldName = "json") {
+  try {
+    return JSON.parse(raw || JSON.stringify(fallback));
+  } catch (err) {
+    logger.warn("DB", `Data JSON rusak pada kolom ${fieldName}, fallback ke default`, err);
+    return fallback;
+  }
+}
+
 function parseGroupRow(row) {
   if (!row) return null;
   return {
@@ -44,8 +56,8 @@ function parseGroupRow(row) {
     clean_welcome: Boolean(row.clean_welcome),
     clean_service: Boolean(row.clean_service),
     fsub_enabled: Boolean(row.fsub_enabled),
-    welcome_buttons: JSON.parse(row.welcome_buttons || "[]"),
-    fsub_channels: JSON.parse(row.fsub_channels || "[]"),
+    welcome_buttons: safeJsonParse(row.welcome_buttons, [], "welcome_buttons"),
+    fsub_channels: safeJsonParse(row.fsub_channels, [], "fsub_channels"),
   };
 }
 
@@ -118,4 +130,15 @@ export function isBlacklisted(targetId) {
     .prepare("SELECT target_id FROM blacklist WHERE target_id = ?")
     .get(String(targetId));
   return Boolean(row);
+}
+
+export function closeDb() {
+  if (dbClosed) return;
+  dbClosed = true;
+  try {
+    db.close();
+    logger.ok("DB", "Koneksi SQLite ditutup dengan aman");
+  } catch (err) {
+    logger.warn("DB", "Gagal menutup SQLite secara bersih", err);
+  }
 }

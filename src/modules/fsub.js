@@ -1,5 +1,6 @@
 import { getGroupConfig } from "../core/db.js";
 import { hasGroupPermission } from "../core/permissions.js";
+import { logger } from "../lib/logger.js";
 import { RichMessageBuilder, esc } from "../ui/RichMessageBuilder.js";
 
 const VALID_MEMBER_STATUS = new Set(["creator", "administrator", "member", "restricted"]);
@@ -25,7 +26,7 @@ export async function getMissingFsubChannels(api, userId, channels = []) {
         missing.push(ch);
       }
     } catch (err) {
-      console.error(`[FSUB] Gagal cek member di channel ${ch.id}:`, err.message);
+      logger.warn("FSUB", `Gagal cek member ${userId} di channel ${ch.id}`, err);
     }
   }
 
@@ -101,7 +102,7 @@ export function registerFsubModule(bot) {
 
             await buildFsubMessage(missing, member, "mute").send(ctx);
           } catch (err) {
-            console.error(`[FSUB MUTE] Gagal mute user ${member.id}:`, err.message);
+            logger.warn("FSUB", `Gagal mute user ${member.id}`, err);
           }
         }
       }
@@ -148,7 +149,7 @@ export function registerFsubModule(bot) {
       await ctx.answerCallbackQuery({ text: "✅ Verifikasi berhasil! Sekarang kamu bisa chat." });
       await ctx.deleteMessage().catch(() => {});
     } catch (err) {
-      console.error(`[FSUB VERIFY] Gagal unmute user ${targetUserId}:`, err.message);
+      logger.warn("FSUB", `Gagal unmute user ${targetUserId}`, err);
       await ctx.answerCallbackQuery({
         text: "Gagal membuka mute. Pastikan bot adalah Admin dengan izin Restrict Members.",
         show_alert: true,

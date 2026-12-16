@@ -1,4 +1,5 @@
 import { env } from "../config/env.js";
+import { logger } from "../lib/logger.js";
 import { adminCache } from "./cache.js";
 
 export function isGlobalOwner(userId) {
@@ -18,7 +19,7 @@ export async function getChatAdmins(api, chatId, forceRefresh = false) {
     adminCache.set(key, admins);
     return admins;
   } catch (err) {
-    console.error(`[PERMISSIONS] Gagal ambil admin grup ${key}:`, err.message);
+    logger.warn("PERM", `Gagal ambil admin grup ${key}`, err);
     return [];
   }
 }

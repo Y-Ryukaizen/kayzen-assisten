@@ -1,7 +1,9 @@
 import { Bot } from "grammy";
 import { env } from "./config/env.js";
 import { isBlacklisted } from "./core/db.js";
+import { installRuntimeGuards, startBotWithGuard } from "./core/guard.js";
 import { isGlobalOwner } from "./core/permissions.js";
+import { logger } from "./lib/logger.js";
 import { RichMessageBuilder, esc } from "./ui/RichMessageBuilder.js";
 import { getMissingFsubChannels, registerFsubModule } from "./modules/fsub.js";
 import { registerRulesModule } from "./modules/rules.js";
@@ -9,6 +11,9 @@ import { openSettingsMenu, registerSettingsModule } from "./modules/settings.js"
 import { registerWelcomeModule } from "./modules/welcome.js";
 
 const bot = new Bot(env.BOT_TOKEN);
+
+// 0. Pasang Runtime Guard 24/7 (API 429 retry, error classifier, watchdog, graceful shutdown)
+installRuntimeGuards(bot);
 
 // 1. Middleware Global: Blokir user atau grup yang masuk blacklist
 bot.use(async (ctx, next) => {
@@ -51,14 +56,14 @@ async function checkGlobalFsub(ctx, payload = "") {
 
   const mention = `<a href="tg://user?id=${ctx.from.id}">${esc(ctx.from.first_name)}</a>`;
 
-const ui = new RichMessageBuilder()
-  .addHeading("🔒 Akses Terkunci")
-  .addRawHtml(
-    `<blockquote>👋 Halo ${mention}! Terima kasih sudah menggunakan <b>Kayzen Assisten</b> 😊</blockquote>`
-  )
-  .addParagraph(
-    "Biar kamu enggak ketinggalan info update fitur & pengumuman penting dari Kayzen Assisten, yuk gabung ke channel kami dulu di bawah ini. Kalau udah, tinggal klik tombol konfirmasi ya!"
-  );
+  const ui = new RichMessageBuilder()
+    .addHeading("🔒 Akses Terkunci")
+    .addRawHtml(
+      `<blockquote>👋 Halo ${mention}! Terima kasih sudah menggunakan <b>Kayzen Assisten</b> 😊</blockquote>`
+    )
+    .addParagraph(
+      "Biar kamu enggak ketinggalan info update fitur & pengumuman penting dari Kayzen Assisten, yuk gabung ke channel kami dulu di bawah ini. Kalau udah, tinggal klik tombol konfirmasi ya!"
+    );
 
   missing.forEach((target) => {
     ui.addButtonRow([
@@ -81,6 +86,7 @@ const ui = new RichMessageBuilder()
   await ui.send(ctx);
   return false;
 }
+
 // 2. Command /start (Global Fsub + Deep Link /settings)
 bot.command("start", async (ctx) => {
   if (ctx.chat.type !== "private") {
@@ -156,33 +162,18 @@ registerFsubModule(bot);
 registerRulesModule(bot);
 registerWelcomeModule(bot);
 
-// 5. Global Error Handler (Anti-Crash)
-bot.catch((err) => {
-  const ctx = err.ctx;
-  console.error(`[BOT ERROR] Update ${ctx.update.update_id}:`, err.error?.message || err.error);
-});
-
-process.on("unhandledRejection", (reason) => {
-  console.error("[UNHANDLED REJECTION]", reason);
-});
-
-process.on("uncaughtException", (err) => {
-  console.error("[UNCAUGHT EXCEPTION]", err);
-});
-
-// 6. Graceful Shutdown
-const stopBot = () => {
-  console.log("\n[BOT] Mematikan Kayzen Assisten...");
-  bot.stop();
-  process.exit(0);
-};
-process.once("SIGINT", stopBot);
-process.once("SIGTERM", stopBot);
-
-// 7. Start Bot
-bot.start({
-  drop_pending_updates: true,
-  onStart: (botInfo) => {
-    console.log(`[BOT] Kayzen Assisten (@${botInfo.username}) aktif dan siap Ngagerengsengkeun Komunitas Tele wakokoaoaookwa`);
-  },
+// 5. Start Bot dengan Polling Supervisor 24/7
+await startBotWithGuard(bot, (botInfo, { isReconnect }) => {
+  if (!isReconnect) {
+    logger.banner({
+      botUsername: botInfo.username,
+      nodeVersion: process.version,
+      globalFsubCount: env.GLOBAL_FSUB.length,
+      devAlert: env.DEV_ALERT,
+      logLevel: env.LOG_LEVEL,
+    });
+    logger.ok("BOT", `Polling aktif — @${botInfo.username} Aktif`);
+  } else {
+    logger.ok("POLLING", `Reconnect berhasil — @${botInfo.username} kembali online`);
+  }
 });

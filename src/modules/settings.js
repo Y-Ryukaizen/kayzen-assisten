@@ -1,5 +1,6 @@
 import { getGroupConfig, updateGroupConfig } from "../core/db.js";
 import { hasGroupPermission, invalidateAdminCache } from "../core/permissions.js";
+import { logger } from "../lib/logger.js";
 import { RichMessageBuilder, esc } from "../ui/RichMessageBuilder.js";
 import { formatWelcomeText } from "./welcome.js";
 
@@ -596,7 +597,7 @@ export function registerSettingsModule(bot) {
         });
         return buildFsubMenu(chatId).send(ctx);
       } catch (err) {
-        console.error("[FSUB ADD]", err.message);
+        logger.warn("SETTINGS", `Gagal akses channel Fsub (${channelInput})`, err);
         return ctx.reply(
           "⚠️ Gagal mengakses channel tersebut. Pastikan username/ID benar dan bot sudah dijadikan **Admin** di channel itu.",
           { parse_mode: "Markdown" }

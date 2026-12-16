@@ -1,4 +1,5 @@
 import { getGroupConfig, updateGroupConfig } from "../core/db.js";
+import { logger } from "../lib/logger.js";
 import { RichMessageBuilder, esc } from "../ui/RichMessageBuilder.js";
 
 export function formatWelcomeText(template, user, chatTitle, chatId = "") {
@@ -48,7 +49,7 @@ export function registerWelcomeModule(bot) {
           updateGroupConfig(ctx.chat.id, { last_welcome_id: sent.message_id });
         }
       } catch (err) {
-        console.error(`[WELCOME] Gagal kirim welcome di ${ctx.chat.id}:`, err.message);
+        logger.warn("WELCOME", `Gagal kirim welcome di ${ctx.chat.id}`, err);
       }
     }
   });

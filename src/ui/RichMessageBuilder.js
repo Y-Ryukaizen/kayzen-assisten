@@ -1,3 +1,5 @@
+import { logger } from "../lib/logger.js";
+
 /**
  * Escapes HTML special characters to prevent broken formatting or injection.
  */
@@ -195,7 +197,7 @@ export class RichMessageBuilder {
         }
         return await ctx.replyWithPhoto(this.banner.url, mediaOptions);
       } catch (err) {
-        console.error("[RichMessage Banner Fallback]:", err.message);
+        logger.warn("UI", "Banner fallback ke teks biasa", err);
       }
     }
 
@@ -208,7 +210,7 @@ export class RichMessageBuilder {
           ...(reply_markup ? { reply_markup } : {}),
         });
       } catch (err) {
-        console.error("[RichMessage Fallback Triggered]:", err.message);
+        logger.debug("UI", "RichMessage fallback ke HTML biasa", err);
       }
     }
 
